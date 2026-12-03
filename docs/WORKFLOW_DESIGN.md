@@ -68,6 +68,7 @@ For each configured tier L (acting from `Pending`, `Approved 1`, `Approved 2`, `
 | Reject | `Rejected` | `gate` | `Can Reject` set |
 | (from `On Hold by Approver L`) Approve escalate/finalize | as above | `gate and [not] next` | `Can Hold` set |
 | (from `On Hold by Approver L`) Reject | `Rejected` | `gate` | `Can Hold` and `Can Reject` set |
+| (from `Rejected`, once per DocType) Resubmit | `Pending` | `doc.docstatus == 0 and doc.owner == frappe.session.user` (role `All`) | always |
 
 - Both Approve transitions are always emitted (L<4); the runtime `next` check selects which fires.
 - All transitions set `allow_self_approval = 1` (creator may act).
@@ -102,7 +103,14 @@ Pending    --Hold-->    On Hold by Approver 1 [PI-Approver 1]  company + dept + 
   resume, reject — not just approvals). A central, global audit log (not a per-DocType child
   table — see SPEC §5.3) — audit only, feeds no condition, since no-repeat was removed. The
   initial `create → Pending` is intentionally not logged (see DECISIONS #14). This full trail is
-  what lets the dashboard attribute an on-hold document to whoever placed the hold.
+  what lets the dashboard attribute an on-hold document to whoever placed the hold. Each row
+  also records its `approval_round` and the `amount`/`company`/`department` at that moment.
+- **Reject returns the document to its creator** (DECISIONS #19, `rejection.py`). `Rejected` is a
+  draft; `on_update` queues `tasks.send_rejection_email` (after commit) to the owner with the
+  reason. While `Rejected`, only the owner (or a System Manager) may save and the company is
+  fixed. **Resubmit** moves it to `Pending` as round N+1, which emails Approver 1 as usual; that
+  email and the sidebar show the previous rejection and the fields changed since (from `Version`,
+  when the DocType tracks changes). The sidebar only reconstructs the current round.
 
 ## 6. Remarks on every transition (Milestone 3)
 

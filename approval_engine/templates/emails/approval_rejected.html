@@ -1,0 +1,25 @@
+{#
+Copyright (c) 2026 8848 Digital LLP. All rights reserved.
+Proprietary and confidential. Unauthorized copying, distribution, or use
+of this file, via any medium, is strictly prohibited without prior
+written permission from 8848 Digital LLP.
+
+Sent to a document's creator when an approver rejects it. Args: see
+approval_core/email_action/rejection_notice.py (__email_args).
+#}
+<p>{{ _("Hello {0},").format(creator_name | e) }}</p>
+
+<p>{{ _("{0} {1} was rejected by {2} and has been returned to you for changes.").format(doctype | e, docname | e, rejected_by | e) }}</p>
+
+<p><b>{{ _("Reason") }}:</b> {{ reason | e }}</p>
+
+<table cellpadding="4" style="border-collapse: collapse;">
+	<tr><td>{{ _("Company") }}</td><td><b>{{ company | e }}</b></td></tr>
+	<tr><td>{{ _("Department") }}</td><td><b>{{ department | e }}</b></td></tr>
+	<tr><td>{{ _("Amount") }}</td><td><b>{{ amount | e }}</b></td></tr>
+	<tr><td>{{ _("Approval round") }}</td><td><b>{{ round }}</b></td></tr>
+</table>
+
+<p>{{ _("Open the document, make the changes, then choose Actions → Resubmit. Approval will start again from Approver 1.") }}</p>
+
+<p><a href="{{ form_url }}">{{ _("Open {0} {1}").format(doctype | e, docname | e) }}</a></p>

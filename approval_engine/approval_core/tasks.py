@@ -14,6 +14,10 @@ from approval_engine.approval_core.email_action.notify import (
 from approval_engine.approval_core.doctype.additional_approver.additional_approver_utils import (
     pending_reviewer,
 )
+from approval_engine.approval_core.generator import REJECTED_STATE
+from approval_engine.approval_core.email_action.rejection_notice import (
+    send_rejection_email as send_rejection_notice,
+)
 
 
 def send_action_emails(doctype, name, workflow_state):
@@ -58,6 +62,28 @@ def send_reviewer_email(reference_doctype, reference_name, approver):
     if not pending_reviewer(reference_doctype, reference_name):
         return
     send_reviewer_request(reference_doctype, reference_name, approver)
+
+
+def send_rejection_email(doctype, name):
+    """
+    Email a rejected document's creator the reason and how to resubmit (enqueued after commit).
+
+    Skips quietly when the document is gone or has already left `Rejected` (e.g. the creator
+    resubmitted before the job ran).
+
+    Parameters:
+        doctype (str, required): Target document's DocType.
+        name (str, required): Target document's name.
+
+    Returns:
+        None
+    """
+    if not frappe.db.exists(doctype, name):
+        return
+    doc = frappe.get_doc(doctype, name)
+    if doc.docstatus != 0 or doc.get("workflow_state") != REJECTED_STATE:
+        return
+    send_rejection_notice(doc)
 
 
 def expire_action_links():

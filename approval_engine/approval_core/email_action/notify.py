@@ -27,6 +27,7 @@ from approval_engine.approval_core.generator import (
     pool,
     resuming_tier,
 )
+from approval_engine.approval_core.rejection import current_round, previous_rejection
 
 REQUEST_EMAIL_TEMPLATE = "approval_action_request"
 
@@ -63,8 +64,11 @@ class ActionRequestNotifier:
             return 0
 
         attachments = self.__pdf_attachments()
+        # A resubmitted document tells its approvers why it was rejected and what changed since.
+        rejection = previous_rejection(
+            self.doc.doctype, self.doc.name, current_round(self.doc.doctype, self.doc.name))
         for user, email in recipients:
-            self.__send(user, email, issue_link(self.doc, user, self.tier), attachments)
+            self.__send(user, email, issue_link(self.doc, user, self.tier), attachments, rejection)
         return len(recipients)
 
     def __recipients(self):
@@ -106,7 +110,7 @@ class ActionRequestNotifier:
             "name": self.doc.name,
         }]
 
-    def __send(self, user, email, link_url, attachments):
+    def __send(self, user, email, link_url, attachments, rejection=None):
         """
         Queue the action-request email for one approver.
 
@@ -115,6 +119,8 @@ class ActionRequestNotifier:
             email (str, required): Approver email address.
             link_url (str, required): Their personal approval-page URL.
             attachments (list, required): PDF attachment(s) to include.
+            rejection (dict, optional): The previous round's rejection (see
+                `rejection.previous_rejection`), shown when the document was resubmitted.
 
         Returns:
             None
@@ -135,6 +141,7 @@ class ActionRequestNotifier:
                 "tier": self.tier,
                 "link_url": link_url,
                 "validity_hours": link_validity_hours(),
+                "previous_rejection": rejection,
             },
             attachments=attachments,
             print_letterhead=True,

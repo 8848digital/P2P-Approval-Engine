@@ -13,10 +13,14 @@ Each step is one configured approver tier:
 - acted tiers        -> the real approver + status (approved / on_hold / rejected) + timestamp
 - the current tier   -> "pending", owner = the eligible approver pool
 - upcoming tiers      -> blank status, owner = the eligible approver pool
+
+Only the current approval round is shown: a rejection returns the document to its creator, and
+a resubmit starts round N+1 at Approver 1, so earlier rounds' actions must not leak into the
+chain. The rejection that ended the previous round is returned separately (`previous_rejection`).
 """
 
 import frappe
-from frappe.utils import flt, get_fullname
+from frappe.utils import cint, flt, get_fullname
 
 from approval_engine.approval_core.generator import (
     ADDITIONAL_APPROVAL_STATE,
@@ -30,6 +34,7 @@ from approval_engine.approval_core.generator import (
     pool,
     workflow_name,
 )
+from approval_engine.approval_core.rejection import previous_rejection
 
 # from_state -> the tier that acts FROM it (inverse of STATE_FOR_TIER)
 _TIER_FROM_STATE = {state: tier for tier, state in STATE_FOR_TIER.items()}
@@ -140,24 +145,48 @@ def _active_reviewer(doctype, name):
     )
 
 
-def _all_reviewers(doctype, name):
+def _all_reviewers(doctype, name, since=None):
     """
-    Every ad-hoc reviewer ever added to a document, oldest first, for the sidebar.
+    Every ad-hoc reviewer added to a document (in the current round), oldest first.
 
     Parameters:
         doctype (str, required): Target document's DocType.
         name (str, required): Target document's name.
+        since (datetime, optional): Start of the current round; reviewers added before it
+            belonged to an earlier, rejected round and are left out.
 
     Returns:
         list[dict]: Reviewer records with
             {approver, insert_state, completed, active, acted_on, creation}.
     """
+    filters = {"reference_doctype": doctype, "reference_name": name}
+    if since:
+        filters["creation"] = (">=", since)
     return frappe.get_all(
         "Additional Approver",
-        filters={"reference_doctype": doctype, "reference_name": name},
+        filters=filters,
         fields=["approver", "insert_state", "completed", "active", "acted_on", "creation"],
         order_by="creation asc",
     )
+
+
+def _current_round(logs):
+    """
+    Split a document's log down to its current approval round.
+
+    Rows written before rounds existed have no round and count as round 1. A later round starts
+    with the creator's `Rejected -> Pending` resubmit row, whose time bounds the round.
+
+    Parameters:
+        logs (list[dict], required): The document's log rows, oldest first.
+
+    Returns:
+        tuple: (round number, that round's rows oldest first, round start time or None in round 1).
+    """
+    round_no = max((cint(log.approval_round) or 1 for log in logs), default=1)
+    round_logs = [log for log in logs if (cint(log.approval_round) or 1) == round_no]
+    round_start = round_logs[0].creation if round_no > 1 and round_logs else None
+    return round_no, round_logs, round_start
 
 
 def _reviewer_status(reviewer, current):
@@ -294,9 +323,11 @@ def workflow_activity(doctype, name):
     logs = frappe.get_all(
         "Document Workflow Log",
         filters={"reference_doctype": doctype, "reference_name": name},
-        fields=["from_state", "workflow_state", "user", "creation", "remarks", "via_email_link"],
+        fields=["from_state", "workflow_state", "user", "creation", "remarks", "via_email_link",
+                "approval_round"],
         order_by="creation asc",
     )
+    round_no, logs, round_start = _current_round(logs)
 
     # Final action per tier from the log (later entries win, so a hold that was later
     # approved correctly ends up "approved"; an unresolved hold stays "on_hold"). Tier is
@@ -365,11 +396,17 @@ def workflow_activity(doctype, name):
     # Every reviewer (past and present) shows as a step just before the tier it precedes,
     # in the order they were added, so an approved reviewer stays visible after the chain
     # resumes past them.
-    for reviewer in _all_reviewers(doctype, name):
+    for reviewer in _all_reviewers(doctype, name, since=round_start):
         status = _reviewer_status(reviewer, current)
         action_log = _reviewer_log(reviewer, status, logs)
         tier_before = acting_tier(reviewer.insert_state)
         insert_at = next((i for i, s in enumerate(steps) if s["level"] == tier_before), len(steps))
         steps.insert(insert_at, _reviewer_step(reviewer, status, action_log))
 
-    return {"managed": True, "current_state": current, "steps": steps}
+    return {
+        "managed": True,
+        "current_state": current,
+        "steps": steps,
+        "round": round_no,
+        "previous_rejection": previous_rejection(doctype, name, round_no),
+    }

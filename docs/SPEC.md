@@ -90,6 +90,10 @@ row (Approver N has a User 1). Amount only selects the band. From tier N, `Appro
   `owner`/`creation`; see DECISIONS #14). No condition reads this log — it's audit-only
   (no-repeat was removed, see DECISIONS #5) — but the on-hold dashboard query attributes a held
   document to the user of its most recent `On Hold by Approver N` row.
+- Each row also freezes `approval_round` (1, +1 on every `Rejected → Pending` resubmit) and the
+  document's `amount`, `company` and `department` at the time of the action — the dashboard's
+  approved/rejected totals read these, because a rejected document is an editable draft.
+- **Write-once:** edits and deletes are refused outside migrate/install (DECISIONS #19).
 
 ### 5.4 Approval Settings (Single) + Approval Amount Field Mapping (child)
 - Per-DocType `amount_field` (e.g. PO/PI → `grand_total`, Payment Entry → `paid_amount`;
@@ -113,7 +117,7 @@ row (Approver N has a User 1). Amount only selects the band. From tier N, `Appro
 | Approved 1 / 2 / 3 | 0 | Approver 1 / 2 / 3 |
 | Approved | **1** | **All** |
 | On Hold by Approver 1..4 | 0 | Approver 1..4 |
-| Rejected | **1** | **All** |
+| Rejected | 0 | **All** (saves limited to the owner by the `validate` hook) |
 
 ### 5.7 Roles
 `<DocType> - Approver 1..4` — auto-created, union of that tier's users across all rows; coarse gate only.

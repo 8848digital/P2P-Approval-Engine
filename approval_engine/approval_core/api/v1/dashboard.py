@@ -154,10 +154,11 @@ def get_detail_summary(company, from_date=None, to_date=None, user=None):
 
 @frappe.whitelist()
 def get_dashboard_summary(company, user=None):
-    """Per-DocType {pending, on_hold} summary for a user in a company.
+    """Per-DocType {pending, on_hold, returned} summary for a user in a company.
 
-    The single call the dashboard needs — both rows per DocType column in one
-    round trip.
+    The single call the dashboard needs — every overview row per DocType column
+    in one round trip. ``returned`` is the user's own documents rejected back to
+    them, waiting to be edited and resubmitted.
 
     Path: approval_engine.approval_core.api.v1.dashboard.get_dashboard_summary
     Method: GET
@@ -169,7 +170,7 @@ def get_dashboard_summary(company, user=None):
 
     Returns:
         dict: Envelope whose ``data`` maps each target DocType to
-        ``{pending, on_hold}``.
+        ``{pending, on_hold, returned}``, each ``{records, amount, names}``.
     """
     return api_response(
         data=fd.dashboard_summary(company, _resolve_user(user)),

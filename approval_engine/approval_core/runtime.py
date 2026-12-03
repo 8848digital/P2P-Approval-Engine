@@ -7,12 +7,15 @@
 Registered on the `validate` event for all DocTypes; they no-op unless the
 DocType is managed by an active `<DocType> Approval` workflow.
 
+- guard: only the creator may change a document that was rejected back to them (`rejection.py`)
 - block: refuse to save if no Approval Matrix band matches (company/department/amount)
 - history: record every workflow state change into `Document Workflow Log` (full audit trail),
-  with the approver's remarks (mandatory on Reject — see `remarks.py`)
+  with the approver's remarks (mandatory on Reject — see `remarks.py`), the approval round and
+  the amount/company/department at that moment
 
 Registered on `on_update` too: after a state change, retire the document's open
-email links and queue the next tier's action-link emails (see `email_action/`).
+email links and queue the next tier's action-link emails (see `email_action/`), or the
+creator's rejection email when the document was rejected.
 """
 
 import frappe
@@ -21,7 +24,7 @@ from frappe.utils import flt
 
 from approval_engine.approval_core.generator import (
     workflow_name, amount_field_for, find_band_row,
-    ADDITIONAL_APPROVAL_STATE, ADDITIONAL_HOLD_STATE,
+    ADDITIONAL_APPROVAL_STATE, ADDITIONAL_HOLD_STATE, REJECTED_STATE,
 )
 from approval_engine.approval_core.doctype.additional_approver.additional_approver_utils import (
     mark_reviewer_completed, close_reviewer, pending_reviewer, notify_reviewer,
@@ -30,8 +33,12 @@ from approval_engine.approval_core.email_action.action_link import supersede_lin
 from approval_engine.approval_core.remarks import (
     add_timeline_comment, pop_transition_remarks, validate_reject_reason,
 )
+from approval_engine.approval_core.rejection import (
+    guard_rejected_edit, next_round, queue_rejection_email,
+)
 
-# States in which no one is emailed on entry: terminal states only.
+# States in which no approver is emailed on entry. `Rejected` emails the creator instead
+# (see rejection.py), never an approver.
 NO_EMAIL_STATES = ("Approved", "Rejected")
 
 
@@ -65,6 +72,7 @@ def target_validate(doc, method=None):
     """
     if not _managed(doc.doctype):
         return
+    guard_rejected_edit(doc)
     _block_if_no_band(doc)
     _record_history(doc)
 
@@ -93,8 +101,11 @@ def target_on_update(doc, method=None):
     if doc.workflow_state == ADDITIONAL_HOLD_STATE:
         _renotify_held_reviewer(doc)  # re-email the reviewer so they can resume from email
         return
+    if doc.workflow_state == REJECTED_STATE:
+        queue_rejection_email(doc)  # back to the creator, who must fix and resubmit
+        return
     if doc.workflow_state in NO_EMAIL_STATES:
-        return  # terminal state — nobody to email
+        return  # final approval — nobody to email
     frappe.enqueue(
         "approval_engine.approval_core.tasks.send_action_emails",
         queue="short",
@@ -196,10 +207,11 @@ def _record_history(doc):
     last = frappe.get_all(
         "Document Workflow Log",
         filters={"reference_doctype": doc.doctype, "reference_name": doc.name},
-        fields=["workflow_state"], order_by="creation desc", limit=1,
+        fields=["workflow_state", "approval_round"], order_by="creation desc", limit=1,
     )
     if last and last[0].workflow_state == new_state:
         return
+    last_round = last[0].approval_round if last else None
 
     # Popped only once we know this is a real, not-yet-logged transition, so a repeated
     # `validate` can't consume the remarks before the logging pass sees them.
@@ -215,7 +227,29 @@ def _record_history(doc):
         "user": frappe.session.user,
         "remarks": note.remarks,
         "via_email_link": note.via_email_link,
+        "approval_round": next_round(last_round, old_state, new_state),
+        **_snapshot(doc),
     }).insert(ignore_permissions=True)
 
     if note.remarks:
         add_timeline_comment(doc, new_state, note.remarks)
+
+
+def _snapshot(doc):
+    """
+    The routing values a log row freezes at the moment of the action.
+
+    A rejected document goes back to its creator as an editable draft, so the dashboard reads
+    amount/company from the log row, not the document, or past totals would move on every edit.
+
+    Parameters:
+        doc (Document, required): The governed document being transitioned.
+
+    Returns:
+        dict: {amount, company, department}.
+    """
+    return {
+        "amount": flt(doc.get(amount_field_for(doc.doctype))),
+        "company": doc.get("company"),
+        "department": doc.get("department"),
+    }

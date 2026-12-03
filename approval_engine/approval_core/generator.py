@@ -21,7 +21,8 @@ from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
 MAX_LEVELS = 4
 
-# state -> docstatus ("0" draft, "1" submitted)
+# state -> docstatus ("0" draft, "1" submitted). `Rejected` is a DRAFT: a rejection hands the
+# same document back to its creator to edit and resubmit (DECISIONS #2), and never posts it.
 STATE_DOCSTATUS = {
     "Pending": "0",
     "Approved 1": "0",
@@ -34,9 +35,13 @@ STATE_DOCSTATUS = {
     "On Hold by Approver 4": "0",
     "Additionally Approved": "0",
     "On Hold by Additional Approver": "0",
-    "Rejected": "1",
+    "Rejected": "0",
 }
 STATE_ORDER = list(STATE_DOCSTATUS.keys())
+
+FIRST_STATE = "Pending"
+REJECTED_STATE = "Rejected"
+RESUBMIT_ACTION = "Resubmit"
 
 # Ad-hoc reviewer states (see doctype/additional_approver). A document routes through
 # `Additionally Approved` when an eligible approver injects an extra approver at the current
@@ -80,7 +85,7 @@ ALLOW_EDIT = {
 # state a given tier acts FROM
 STATE_FOR_TIER = {1: "Pending", 2: "Approved 1", 3: "Approved 2", 4: "Approved 3"}
 
-ACTIONS = ["Approve", "Hold", "Reject"]
+ACTIONS = ["Approve", "Hold", "Reject", RESUBMIT_ACTION]
 
 HOLD_STATE_PREFIX = "On Hold by Approver "
 
@@ -367,7 +372,8 @@ def ensure_company_read(document_type):
 
 def ensure_actions():
     """
-    Create the Workflow Action Masters the generated transitions use (Approve/Hold/Reject).
+    Create the Workflow Action Masters the generated transitions use
+    (Approve/Hold/Reject/Resubmit).
 
     Returns:
         None
@@ -754,7 +760,23 @@ def build_transitions(document_type):
                         transitions.append(_t(hold_state, "Reject", "Rejected", role, base))
 
     transitions += _reviewer_intercepts(document_type)
+    transitions.append(_resubmit_transition())
     return transitions
+
+
+def _resubmit_transition():
+    """
+    The creator's way back into the chain after a rejection: `Rejected -> Pending`.
+
+    Only the document's owner may resubmit, and only while it is a draft — a document
+    rejected under the old flow is still submitted and must be cancelled and amended.
+    The round restarts at Approver 1 because it lands in `Pending`.
+
+    Returns:
+        dict: One transition row.
+    """
+    return _t(REJECTED_STATE, RESUBMIT_ACTION, FIRST_STATE, "All",
+              "doc.docstatus == 0 and doc.owner == frappe.session.user")
 
 
 def _allow_edit(document_type, state):
