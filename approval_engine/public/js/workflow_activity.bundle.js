@@ -8,8 +8,9 @@
 // live status come from
 // approval_engine.approval_core.api.v1.activity.get_workflow_activity.
 //
-// Also prompts for approver remarks on every workflow action (mandatory for
-// Reject) before Frappe's standard apply_workflow runs — see approval_core/remarks.py.
+// Also prompts for remarks on every workflow action (mandatory for Reject, optional
+// for the creator's Resubmit) before Frappe's standard apply_workflow runs — see
+// approval_core/remarks.py.
 
 frappe.provide("approval_engine");
 
@@ -42,15 +43,21 @@ approval_engine.render_workflow_activity = function (frm) {
 			if (!data || !data.managed || !(data.steps || []).length) {
 				return;
 			}
-			sidebar.append(approval_engine.build_activity_html(data.steps));
+			sidebar.append(approval_engine.build_activity_html(data));
 		},
 		error: () => remove(),
 	});
 };
 
-approval_engine.build_activity_html = function (steps) {
+/**
+ * Build the sidebar section: the previous round's rejection (if resubmitted) above the chain.
+ *
+ * @param {object} data - get_workflow_activity payload {steps, round, previous_rejection}.
+ * @returns {string} Section HTML.
+ */
+approval_engine.build_activity_html = function (data) {
 	const esc = frappe.utils.escape_html;
-	const rows = steps
+	const rows = (data.steps || [])
 		.map((step) => {
 			const meta = approval_engine.WF_STATUS[step.status] || approval_engine.WF_STATUS.upcoming;
 			const owners = (step.owner || [])
@@ -100,7 +107,40 @@ approval_engine.build_activity_html = function (steps) {
 	return `
 		<div class="workflow-activity-section sidebar-section">
 			<div class="sidebar-label">${__("Workflow Activity")}</div>
+			${approval_engine.build_rejection_note(data)}
 			<div class="wf-activity-list">${rows}</div>
+		</div>`;
+};
+
+/**
+ * Note shown on a resubmitted document: who rejected the previous round, why, and which
+ * fields the creator changed since — so this round's approvers know what to re-check.
+ *
+ * @param {object} data - get_workflow_activity payload {round, previous_rejection}.
+ * @returns {string} Note HTML, or "" in round 1.
+ */
+approval_engine.build_rejection_note = function (data) {
+	const prev = data.previous_rejection;
+	if (!prev) {
+		return "";
+	}
+	const esc = frappe.utils.escape_html;
+	// null = this DocType has Track Changes off, so edits can't be listed (not "no edits").
+	const changed =
+		prev.changed_fields === null
+			? `<span class="text-muted">${__("Not tracked for this document type")}</span>`
+			: prev.changed_fields.map((label) => esc(label)).join(", ") ||
+			  `<span class="text-muted">${__("No field changes recorded")}</span>`;
+	const time = prev.time
+		? `<div class="text-muted small">${frappe.datetime.str_to_user(prev.time)}</div>`
+		: "";
+	return `
+		<div class="wf-activity-rejection">
+			<div class="wf-activity-round">${__("Round {0}: resubmitted after rejection", [data.round])}</div>
+			<div>${__("Rejected by")}: <b>${esc(prev.full_name || prev.user)}</b></div>
+			<div class="wf-activity-remarks">${__("Reason")}: ${esc(prev.remarks || "")}</div>
+			<div>${__("Changed since")}: ${changed}</div>
+			${time}
 		</div>`;
 };
 
@@ -202,6 +242,9 @@ approval_engine.prompt_workflow_remarks = function (frm) {
 					fieldtype: "Small Text",
 					label: is_reject ? __("Reason for Rejection") : __("Remarks (optional)"),
 					reqd: is_reject ? 1 : 0,
+					description: is_reject
+						? __("The document goes back to its creator to edit and resubmit. Approval then starts again from Approver 1.")
+						: "",
 				},
 			],
 			primary_action_label: __(action),

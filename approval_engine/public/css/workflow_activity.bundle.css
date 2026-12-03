@@ -15,3 +15,16 @@
 	font-size: var(--text-xs);
 	letter-spacing: 0.03em;
 }
+
+.workflow-activity-section .wf-activity-rejection {
+	padding: 6px 0 6px 8px;
+	margin-bottom: 6px;
+	line-height: 1.5;
+	font-size: var(--text-sm);
+	border-left: 3px solid var(--red-500, #b42318);
+}
+
+.workflow-activity-section .wf-activity-round {
+	font-weight: 600;
+	color: var(--red-600, #b42318);
+}

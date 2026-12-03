@@ -20,7 +20,12 @@ in the Document Workflow Log work — approvals-only history could not attribute
 
 Approved / rejected ("acted on by me", date-ranged) are likewise attributed from the audit trail:
 the user wrote a log row moving the doc into an approval state, or into `Rejected`. An ad-hoc
-reviewer's Approve lands in `Additionally Approved`, so that counts as an approval too.
+reviewer's Approve lands in `Additionally Approved`, so that counts as an approval too. Their
+amount and company are read from the log row (frozen at the time of the action), because a
+rejected document returns to its creator as an editable draft.
+
+Returned ("rejected back to me") lists the user's own documents sitting in `Rejected`, waiting
+for them to edit and resubmit.
 """
 
 import frappe
@@ -325,8 +330,11 @@ def rejected_for_doctype(document_type, company, user, from_date=None, to_date=N
 def _acted_for_doctype(document_type, company, user, states, from_date=None, to_date=None):
     """Docs of `document_type` in `company` that `user` moved into any of `states` in the range.
 
-    Attributed from the Document Workflow Log: a doc counts if the user has a log row whose
-    destination state is in `states`, dated (on the row's creation) within the range.
+    Attributed from the Document Workflow Log: a doc counts once if the user has a log row whose
+    destination state is in `states`, dated (on the row's creation) within the range. Amount and
+    company come from that row, frozen at the time of the action — a rejected document goes back
+    to its creator as an editable draft, so reading the document itself would rewrite past totals.
+    With several matching rows (e.g. approved in round 1 and again in round 2), the latest wins.
 
     Parameters:
         document_type (str, required): Target DocType.
@@ -339,15 +347,14 @@ def _acted_for_doctype(document_type, company, user, states, from_date=None, to_
     Returns:
         dict: {records, amount, names}.
     """
-    amount_field = amount_field_for(document_type)
-    if not amount_field:
+    if not amount_field_for(document_type):
         return {"records": 0, "amount": 0.0, "names": []}
 
     conditions = [
         "l.reference_doctype = %(doctype)s",
-        "l.reference_name    = p.name",
         "l.user             = %(user)s",
         "l.workflow_state    IN %(states)s",
+        "l.company          = %(company)s",
     ]
     params = {"doctype": document_type, "company": company, "user": user,
               "states": tuple(states)}
@@ -358,19 +365,59 @@ def _acted_for_doctype(document_type, company, user, states, from_date=None, to_
         conditions.append("l.creation < %(to_dt)s")
         params["to_dt"] = add_days(getdate(to_date), 1)      # exclusive: whole to_date included
 
+    # The join keeps only logs whose document still exists.
     query = """
-        SELECT
-            p.name         AS name,
-            p.`{amt}`      AS amount
-        FROM `tab{dt}` p
-        WHERE p.company = %(company)s
-          AND EXISTS (
-                SELECT 1 FROM `tabDocument Workflow Log` l
-                WHERE {exists_where}
-              )
-    """.format(amt=amount_field, dt=document_type, exists_where=" AND ".join(conditions))
+        SELECT l.reference_name AS name, l.amount AS amount
+        FROM `tabDocument Workflow Log` l
+        INNER JOIN `tab{dt}` p ON p.name = l.reference_name
+        WHERE {where}
+        ORDER BY l.creation ASC
+    """.format(dt=document_type, where=" AND ".join(conditions))
 
     rows = frappe.db.sql(query, params, as_dict=True)
+    return _aggregate(_latest_by_name(rows))
+
+
+def _latest_by_name(rows):
+    """Keep the last row per document name, from rows ordered oldest first.
+
+    Parameters:
+        rows (list, required): Row dicts each carrying at least `name`, oldest first.
+
+    Returns:
+        list: One row per distinct name (last occurrence wins).
+    """
+    return list({row.name: row for row in rows}.values())
+
+
+def returned_for_doctype(document_type, company, user):
+    """Docs of `document_type` in `company` rejected back to `user` (their creator), awaiting a fix.
+
+    A rejected document is a draft in `Rejected` until its creator resubmits it, so this is the
+    creator's own to-do list. Amount is the document's live amount: it is still being edited.
+
+    Parameters:
+        document_type (str, required): Target DocType.
+        company (str, required): Company to scope to.
+        user (str, required): The creator.
+
+    Returns:
+        dict: {records, amount, names}.
+    """
+    amount_field = amount_field_for(document_type)
+    if not amount_field:
+        return {"records": 0, "amount": 0.0, "names": []}
+
+    query = f"""
+        SELECT p.name AS name, p.`{amount_field}` AS amount
+        FROM `tab{document_type}` p
+        WHERE p.docstatus      = 0
+          AND p.company        = %(company)s
+          AND p.owner          = %(user)s
+          AND p.workflow_state = %(rejected)s
+    """
+    rows = frappe.db.sql(
+        query, {"company": company, "user": user, "rejected": REJECTED_STATE}, as_dict=True)
     return _aggregate(rows)
 
 
@@ -438,12 +485,21 @@ def detail_summary(company, user=None, from_date=None, to_date=None):
 
 
 def dashboard_summary(company, user=None):
-    """Per-DocType {pending, on_hold} summary for `user` in `company` (single pass over targets)."""
+    """Per-DocType {pending, on_hold, returned} summary for `user` in `company`, in one pass.
+
+    Parameters:
+        company (str, required): Company to scope to.
+        user (str, optional): The user; defaults to the session user.
+
+    Returns:
+        dict: Target DocType -> {pending, on_hold, returned}, each {records, amount, names}.
+    """
     user = user or frappe.session.user
     return {
         dt: {
             "pending": pending_for_doctype(dt, company, user),
             "on_hold": on_hold_for_doctype(dt, company, user),
+            "returned": returned_for_doctype(dt, company, user),
         }
         for dt in target_doctypes()
     }

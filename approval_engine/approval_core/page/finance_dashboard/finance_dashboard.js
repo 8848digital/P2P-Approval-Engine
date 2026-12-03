@@ -89,7 +89,7 @@ class FinanceDashboard {
 						<div class="logo">FN</div>
 						<div class="header-titles">
 							<h1>Finance Overview</h1>
-							<p>Pending, on-hold, approved &amp; rejected value across ${COLUMNS.map((c) => c.label).join(", ")}</p>
+							<p>Pending, on-hold, returned, approved &amp; rejected value across ${COLUMNS.map((c) => c.label).join(", ")}</p>
 						</div>
 					</div>
 					<div class="header-right">
@@ -354,9 +354,12 @@ class FinanceDashboard {
 				this.overview_data = data;
 				const pending = this.cells((dt) => (data[dt] || {}).pending, "is-pending", "pending");
 				const onhold = this.cells((dt) => (data[dt] || {}).on_hold, "is-onhold", "on_hold");
+				// The user's own documents rejected back to them, waiting to be fixed and resubmitted.
+				const returned = this.cells((dt) => (data[dt] || {}).returned, "is-rejected", "returned");
 				$body.removeClass("is-loading").html(`
 					<tr><td><span class="row-tag pending"><span class="dot"></span>Pending</span></td>${pending}</tr>
-					<tr><td><span class="row-tag onhold"><span class="dot"></span>On hold</span></td>${onhold}</tr>`);
+					<tr><td><span class="row-tag onhold"><span class="dot"></span>On hold</span></td>${onhold}</tr>
+					<tr><td><span class="row-tag rejected"><span class="dot"></span>Returned to me</span></td>${returned}</tr>`);
 			},
 		});
 	}

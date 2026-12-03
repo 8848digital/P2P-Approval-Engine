@@ -18,6 +18,16 @@ approval_core/email_action/notify.py (ActionRequestNotifier.__send).
 	<tr><td>{{ _("Current status") }}</td><td><b>{{ workflow_state | e }}</b></td></tr>
 </table>
 
+{% if previous_rejection %}
+<p style="border-left: 3px solid #B42318; padding-left: 8px;">
+	{{ _("This document was rejected by {0} in round {1} and resubmitted by its creator.").format(previous_rejection.full_name | e, previous_rejection.round) }}<br>
+	<b>{{ _("Reason") }}:</b> {{ previous_rejection.remarks | e }}<br>
+	<b>{{ _("Changed since") }}:</b>
+	{% if previous_rejection.changed_fields is none %}{{ _("Not tracked for this document type") }}
+	{% else %}{{ (previous_rejection.changed_fields | join(", ") | e) or _("No field changes recorded") }}{% endif %}
+</p>
+{% endif %}
+
 <p>{{ _("The document is attached as a PDF. You can approve, hold or reject it without signing in:") }}</p>
 
 <p><a href="{{ link_url }}">{{ _("Review and take action") }}</a></p>

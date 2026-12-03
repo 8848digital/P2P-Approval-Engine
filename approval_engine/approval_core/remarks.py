@@ -20,7 +20,8 @@ import frappe
 from frappe import _
 from frappe.utils import escape_html
 
-REJECTED_STATE = "Rejected"
+# Re-exported: the dashboard imports REJECTED_STATE from here.
+from approval_engine.approval_core.generator import FIRST_STATE, REJECTED_STATE
 
 # Long enough for a slow dialog-to-apply round trip, short enough that a stale note
 # can't attach itself to a later, unrelated action on the same document.
@@ -127,10 +128,14 @@ def action_for_state(state):
         state (str, required): Target workflow state.
 
     Returns:
-        str: "Reject", "Hold" or "Approve".
+        str: "Reject", "Hold", "Resubmit" or "Approve".
     """
     if state == REJECTED_STATE:
         return "Reject"
+    # Creation sets `Pending` without a transition, so the only action INTO it is the
+    # creator's resubmit after a rejection.
+    if state == FIRST_STATE:
+        return "Resubmit"
     if state and state.startswith("On Hold"):
         return "Hold"
     return "Approve"

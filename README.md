@@ -39,7 +39,10 @@ with who acted, when, and why.
   cancelled.
 - Route each document to the right approvers by its own company, department and
   amount, and escalate tier by tier until the last configured tier approves.
-- Allow a tier to hold or reject, where the matrix permits it.
+- Allow a tier to hold or reject, where the matrix permits it. A rejection sends
+  the same document **back to its creator** as an editable draft, with an email
+  giving the reason; the creator fixes it and resubmits, and approval starts again
+  from Approver 1. Nothing is posted to the books for a rejected document.
 - Let an eligible approver insert a one-off **additional approver** into a single
   document's chain at the current step (before the next pending tier), with
   optional hold/reject and email action, without touching the shared matrix or
@@ -58,7 +61,9 @@ with who acted, when, and why.
 - Keep a complete audit trail of every transition, plus a record of every
   emailed link and how it was used.
 - Report on pending, on-hold, approved and rejected value per document type in the
-  Finance Overview dashboard.
+  Finance Overview dashboard, plus each creator's own documents returned to them.
+  Approved and rejected totals use the amount at the time of the action, so later
+  edits to a returned document don't change them.
 
 ## Integrations
 

@@ -8,8 +8,9 @@ written permission from 8848 Digital LLP.
 # SETUP.md
 
 The Approval Engine has no external integrations of its own, but it sends
-email (approval links and one-time codes), so it needs a working **outgoing
-Email Account** and a correct **site URL**. It also requires one piece of
+email (approval links, one-time codes, and a "your document was rejected" notice
+to the document's creator), so it needs a working **outgoing Email Account** and
+a correct **site URL**. It also requires one piece of
 in-app configuration before the engine can process documents: the **Approval
 Settings** Single DocType.
 

@@ -23,7 +23,7 @@ module.
 | Approval Matrix Detail | Child row of Approval Matrix — one amount band with its Approver 1–4 user pools. |
 | Approval Amount Field Mapping | Child row of Approval Settings — maps a DocType to the amount field its bands compare against. |
 | Approval Settings | Single DocType holding the DocType → amount-field mappings. See root `SETUP.md`. |
-| Document Workflow Log | Full audit trail of every workflow state transition — who moved which document from which state to which, when, their remarks, and whether the action came from an email link. |
+| Document Workflow Log | Full, write-once audit trail of every workflow state transition — who moved which document from which state to which, when, their remarks, whether the action came from an email link, the approval round, and the amount/company/department at that moment. |
 | Approval Action Token | One emailed approval link: the approver it was issued to, the state it was issued for, its status (Active / Used / Superseded / Expired) and how it was used. Stores only hashes of the link token and OTP. |
 | Additional Approver | One ad-hoc approver injected into a single document's live chain by an eligible approver, at the current juncture, without touching the shared matrix; the reviewer may not already be a tier approver of that document or its creator. Carries the target reference, the approver, the captured `insert_state`, per-record `can_hold`/`can_reject`/`action_via_email` flags, and `active`/`completed` lifecycle flags. |
 
@@ -35,11 +35,11 @@ module.
 
 ## Pages
 
-- **Finance Overview** (`finance-dashboard`) — per-DocType pending / on-hold value (all-time) and approved / rejected value (by date range) for the logged-in user, scoped to a company.
+- **Finance Overview** (`finance-dashboard`) — per-DocType pending / on-hold / returned-to-me value (all-time) and approved / rejected value (by date range, at the amount when the action was taken) for the logged-in user, scoped to a company.
 
 ## Dashboards
 
-- `dashboard/finance_dashboard.py` — aggregation data provider backing the Finance Overview page (pending, on-hold, approved, and rejected summaries per target DocType).
+- `dashboard/finance_dashboard.py` — aggregation data provider backing the Finance Overview page (pending, on-hold, returned, approved, and rejected summaries per target DocType).
 
 ## API
 
@@ -53,11 +53,12 @@ Whitelisted endpoints (versioned under `api/v1/`):
 
 ## Runtime
 
-- `runtime.py` — `validate` and `on_update` hooks (registered for all DocTypes via `doc_events["*"]`); blocks saves with no matching matrix band, records every state change into Document Workflow Log with its remarks, retires open email links and queues the next actor's emails, and keeps the active Additional Approver record in step (marks it completed on entering `Additionally Approved`, retires it once the chain moves past the review).
+- `runtime.py` — `validate` and `on_update` hooks (registered for all DocTypes via `doc_events["*"]`); blocks saves with no matching matrix band, records every state change into Document Workflow Log with its remarks, retires open email links and queues the next actor's emails (or the creator's rejection email), and keeps the active Additional Approver record in step (marks it completed on entering `Additionally Approved`, retires it once the chain moves past the review).
 - `generator.py` — builds/rebuilds the ERPNext Workflow from submitted Approval Matrix records, including the generic `Additionally Approved` states/transitions that route a document through an ad-hoc reviewer when one is inserted. Only ever touches its own `<DocType> Approval` workflow (looked up by name); a matrix submit is refused while another workflow is active on the DocType.
 - `doctype/additional_approver/` — the ad-hoc reviewer's data model, eligibility/one-at-a-time rules, per-record role grant/revoke, and reviewer notification.
 - `activity.py` — reconstructs the approver chain for a single document (backs `api/v1/activity.py`).
 - `remarks.py` — approver remarks attached to a transition; enforces the mandatory rejection reason for every channel.
+- `rejection.py` — a rejection returns the document to its creator: owner-only edits and fixed company while `Rejected`, approval-round numbering, and the previous round's rejection plus the fields changed since (sidebar and Approver 1's email). `email_action/rejection_notice.py` emails the creator the reason.
 - `tasks.py` — background/scheduled jobs: send approval-link emails after a state change, expire old links daily.
 - `email_action/` — the email-link flow: issuing and validating links (`action_link.py`), one-time codes (`otp.py`), emailing the approvers who must act next (`notify.py`), and what the guest page may do (`link_actions.py`). See root `SETUP.md` for what must be configured.
 
